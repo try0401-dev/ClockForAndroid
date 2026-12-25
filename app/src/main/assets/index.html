@@ -1,0 +1,1400 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2b2b2b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>置き時計</title>
+  <style>
+    :root {
+      --bg-color: #2b2b2b;
+      --text-color: #ffffff;
+      --font-family: system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Roboto", sans-serif;
+
+      --date-size: 5.2vmin;
+      --ampm-size: 8.5vmin;
+      --time-size: 28vmin;
+      --sec-size: 10vmin;
+      --bat-size: 5.0vmin;
+
+      --ui-surface: rgba(24, 24, 24, 0.88);
+      --ui-border: rgba(255, 255, 255, 0.16);
+      --ui-text: #f3f3f3;
+      --ui-muted: rgba(243, 243, 243, 0.68);
+      --ui-accent: #7aa7ff;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-color);
+      color: var(--text-color);
+      font-family: var(--font-family);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    .clock-stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      padding:
+        max(3.5vmin, env(safe-area-inset-top))
+        max(4.5vmin, env(safe-area-inset-right))
+        max(3.5vmin, env(safe-area-inset-bottom))
+        max(4.5vmin, env(safe-area-inset-left));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    /* 四隅コンテナ（同じ隅に置くと自動で横並び） */
+    .corner-slot {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      gap: 3vmin;
+      max-width: calc(100% - max(4.5vmin, env(safe-area-inset-left)) - max(4.5vmin, env(safe-area-inset-right)));
+      pointer-events: none;
+      white-space: nowrap;
+      z-index: 2;
+    }
+
+    .corner-slot[data-corner="top-left"] {
+      top: max(3.5vmin, env(safe-area-inset-top));
+      left: max(4.5vmin, env(safe-area-inset-left));
+      justify-content: flex-start;
+    }
+
+    .corner-slot[data-corner="top-right"] {
+      top: max(3.5vmin, env(safe-area-inset-top));
+      right: max(4.5vmin, env(safe-area-inset-right));
+      justify-content: flex-end;
+    }
+
+    .corner-slot[data-corner="bottom-left"] {
+      bottom: max(3.5vmin, env(safe-area-inset-bottom));
+      left: max(4.5vmin, env(safe-area-inset-left));
+      justify-content: flex-start;
+    }
+
+    .corner-slot[data-corner="bottom-right"] {
+      bottom: max(3.5vmin, env(safe-area-inset-bottom));
+      right: max(4.5vmin, env(safe-area-inset-right));
+      justify-content: flex-end;
+    }
+
+    /* 日付・曜日 */
+    .date-display {
+      font-size: var(--date-size);
+      font-weight: 500;
+      line-height: 1.15;
+      letter-spacing: 0.03em;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    /* 中央：午前/午後 + 時刻 + 秒 */
+    .time-group {
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 2.2vmin;
+      flex-shrink: 0;
+      transform-origin: center center;
+      pointer-events: none;
+      white-space: nowrap;
+      will-change: transform;
+    }
+
+    .ampm-display {
+      font-size: var(--ampm-size);
+      font-weight: 500;
+      line-height: 1;
+      letter-spacing: 0.04em;
+    }
+
+    .main-time-display {
+      font-size: var(--time-size);
+      font-weight: 600;
+      line-height: 0.92;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .seconds-display {
+      font-size: var(--sec-size);
+      font-weight: 500;
+      line-height: 1;
+      letter-spacing: 0.01em;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.9;
+      min-width: 1.25em;
+    }
+
+    .seconds-display.is-hidden {
+      display: none;
+    }
+
+    /* 縦向き電池アイコン + % */
+    .battery-display {
+      display: flex;
+      align-items: center;
+      gap: 0.3em;
+      font-size: var(--bat-size);
+      font-weight: 500;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .battery-display.is-hidden {
+      display: none;
+    }
+
+    .battery-icon {
+      display: block;
+      width: 0.62em;
+      height: 1.05em;
+      flex: 0 0 auto;
+      color: inherit;
+    }
+
+    /* 右上：操作ボタン群（タップ時のみ表示） */
+    .control-bar {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(14px, env(safe-area-inset-right));
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 20;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(-6px);
+      transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s ease;
+      pointer-events: none;
+    }
+
+    .control-bar.is-visible {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(20, 20, 20, 0.56);
+      color: #f5f5f5;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-radius: 999px;
+      padding: 8px 12px;
+      min-height: 38px;
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.12s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(38, 38, 38, 0.78);
+    }
+
+    .ctrl-btn:active {
+      transform: scale(0.97);
+    }
+
+    .ctrl-btn.is-active {
+      background: rgba(122, 167, 255, 0.28);
+      border-color: rgba(122, 167, 255, 0.85);
+      color: #ffffff;
+    }
+
+    .ctrl-btn svg {
+      width: 15px;
+      height: 15px;
+      flex: 0 0 auto;
+    }
+
+    /* 設定パネル */
+    .settings-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.22);
+      z-index: 30;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.22s ease, visibility 0.22s ease;
+    }
+
+    .settings-backdrop.is-open {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .settings-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: min(360px, 90vw);
+      background: var(--ui-surface);
+      color: var(--ui-text);
+      border-left: 1px solid var(--ui-border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    }
+
+    .settings-panel.is-open {
+      transform: translateX(0);
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding:
+        max(14px, env(safe-area-inset-top))
+        max(16px, env(safe-area-inset-right))
+        12px
+        18px;
+      border-bottom: 1px solid var(--ui-border);
+      flex: 0 0 auto;
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .close-btn {
+      appearance: none;
+      -webkit-appearance: none;
+      border: 1px solid var(--ui-border);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--ui-text);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 18px;
+      line-height: 1;
+    }
+
+    .panel-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 16px 18px max(22px, env(safe-area-inset-bottom)) 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .section-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .section-group:last-of-type {
+      border-bottom: none;
+      padding-bottom: 4px;
+    }
+
+    .section-label {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ui-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 34px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 46px;
+      height: 26px;
+      flex: 0 0 auto;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+      transition: background-color 0.2s ease;
+    }
+
+    .switch-track::before {
+      content: "";
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.2s ease;
+    }
+
+    .switch input:checked + .switch-track {
+      background: var(--ui-accent);
+    }
+
+    .switch input:checked + .switch-track::before {
+      transform: translateX(20px);
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .slider-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+    }
+
+    .slider-val {
+      font-variant-numeric: tabular-nums;
+      color: var(--ui-muted);
+      font-size: 12px;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 22px;
+      margin: 0;
+      accent-color: var(--ui-accent);
+      cursor: pointer;
+      background: transparent;
+    }
+
+    .color-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .pos-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .pos-item {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ui-muted);
+    }
+
+    .pos-item .font-select {
+      padding: 8px 10px;
+      font-size: 13.5px;
+    }
+
+    .color-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .color-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .color-hex {
+      font-size: 11px;
+      color: var(--ui-muted);
+      font-variant-numeric: tabular-nums;
+      text-transform: uppercase;
+    }
+
+    input[type="color"] {
+      width: 32px;
+      height: 32px;
+      border: none;
+      padding: 0;
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
+      flex: 0 0 auto;
+    }
+
+    .font-select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--ui-text);
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .font-select option,
+    .font-select optgroup {
+      background: #222222;
+      color: #f3f3f3;
+    }
+
+    .font-note {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--ui-muted);
+    }
+
+    .reset-btn {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 120, 120, 0.45);
+      background: rgba(255, 90, 90, 0.12);
+      color: #ffb8b8;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.2s ease;
+    }
+
+    .reset-btn:hover {
+      background: rgba(255, 90, 90, 0.22);
+    }
+
+    /* 控えめな通知トースト */
+    .toast {
+      position: fixed;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: rgba(18, 18, 18, 0.88);
+      color: #f5f5f5;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 12.5px;
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 小画面（幅が狭い端末）でボタンラベルを省略して1行に収める */
+    @media (max-width: 520px) {
+      .ctrl-btn .btn-label {
+        display: none;
+      }
+      .ctrl-btn {
+        padding: 9px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main id="clockStage" class="clock-stage" aria-label="置き時計">
+    <div id="cornerTopLeft" class="corner-slot" data-corner="top-left">
+      <div id="dateDisplay" class="date-display" aria-live="off">----/--/--(-)</div>
+    </div>
+    <div id="cornerTopRight" class="corner-slot" data-corner="top-right"></div>
+
+    <div class="time-group" aria-live="off">
+      <span id="ampmDisplay" class="ampm-display">午前</span>
+      <span id="mainTimeDisplay" class="main-time-display">12:00</span>
+      <span id="secondsDisplay" class="seconds-display">00</span>
+    </div>
+
+    <div id="cornerBottomLeft" class="corner-slot" data-corner="bottom-left">
+      <div id="batteryDisplay" class="battery-display is-hidden" aria-label="バッテリー残量">
+        <svg class="battery-icon" viewBox="0 0 24 40" fill="none" aria-hidden="true">
+          <!-- 電池の突起 -->
+          <rect x="8" y="1" width="8" height="3.5" rx="1.2" fill="currentColor" />
+          <!-- 電池本体フレーム -->
+          <rect x="2.2" y="5" width="19.6" height="33" rx="3.2" stroke="currentColor" stroke-width="2.4" />
+          <!-- 電池残量ゲージ -->
+          <rect id="batteryFill" x="5.2" y="8.2" width="13.6" height="26.6" rx="1.4" fill="currentColor" />
+          <!-- 充電中稲妻マーク -->
+          <g id="batteryBolt" style="display: none;">
+            <path d="M13.6 11.2L6.8 22.4H11.6L10.3 31.8L17.2 20.4H12.4L13.6 11.2Z"
+                  fill="currentColor"
+                  stroke="var(--bg-color)"
+                  stroke-width="2.2"
+                  stroke-linejoin="round" />
+          </g>
+        </svg>
+        <span id="batteryPercent">--%</span>
+      </div>
+    </div>
+    <div id="cornerBottomRight" class="corner-slot" data-corner="bottom-right"></div>
+  </main>
+
+  <!-- 右上操作ボタン -->
+  <nav id="controlBar" class="control-bar" aria-label="時計の操作">
+    <button id="fullscreenBtn" class="ctrl-btn" type="button" aria-label="全画面表示を切り替え">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+        <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+        <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+        <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+      </svg>
+      <span class="btn-label">全画面</span>
+    </button>
+
+    <button id="wakeLockBtn" class="ctrl-btn" type="button" aria-pressed="false" aria-label="画面常時点灯を切り替え">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+      </svg>
+      <span class="btn-label">常時点灯</span>
+    </button>
+
+    <button id="settingsBtn" class="ctrl-btn" type="button" aria-expanded="false" aria-controls="settingsPanel" aria-label="設定を開く">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+      <span class="btn-label">設定</span>
+    </button>
+  </nav>
+
+  <!-- 設定パネル -->
+  <div id="settingsBackdrop" class="settings-backdrop"></div>
+  <aside id="settingsPanel" class="settings-panel" aria-label="設定パネル" aria-hidden="true">
+    <div class="panel-header">
+      <h2 class="panel-title">表示設定</h2>
+      <button id="closeSettingsBtn" class="close-btn" type="button" aria-label="設定を閉じる">×</button>
+    </div>
+
+    <div class="panel-body">
+      <section class="section-group">
+        <p class="section-label">表示オプション</p>
+        <label class="toggle-row" for="showSecondsToggle">
+          <span>秒数を表示（2桁）</span>
+          <span class="switch">
+            <input id="showSecondsToggle" type="checkbox" checked />
+            <span class="switch-track"></span>
+          </span>
+        </label>
+      </section>
+
+      <section class="section-group">
+        <p class="section-label">日付・バッテリーの位置</p>
+        <div class="pos-grid">
+          <label class="pos-item" for="dateCornerSelect">
+            <span>日付・曜日</span>
+            <select id="dateCornerSelect" class="font-select" aria-label="日付・曜日の位置">
+              <option value="top-left">左上</option>
+              <option value="top-right">右上</option>
+              <option value="bottom-left">左下</option>
+              <option value="bottom-right">右下</option>
+            </select>
+          </label>
+          <label class="pos-item" for="batCornerSelect">
+            <span>バッテリー</span>
+            <select id="batCornerSelect" class="font-select" aria-label="バッテリーの位置">
+              <option value="top-left">左上</option>
+              <option value="top-right">右上</option>
+              <option value="bottom-left">左下</option>
+              <option value="bottom-right">右下</option>
+            </select>
+          </label>
+        </div>
+        <p class="font-note">
+          同じ位置を選ぶと横に並べて表示します。画面上部をタップすると右上の操作ボタンが表示されます。
+        </p>
+      </section>
+
+      <section class="section-group">
+        <p class="section-label">文字サイズ</p>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="dateSizeRange">日付・曜日</label>
+            <span id="dateSizeVal" class="slider-val">5.2</span>
+          </div>
+          <input id="dateSizeRange" type="range" min="2" max="12" step="0.2" value="5.2" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="ampmSizeRange">午前・午後</label>
+            <span id="ampmSizeVal" class="slider-val">8.5</span>
+          </div>
+          <input id="ampmSizeRange" type="range" min="3" max="20" step="0.5" value="8.5" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="timeSizeRange">時刻の数字</label>
+            <span id="timeSizeVal" class="slider-val">28.0</span>
+          </div>
+          <input id="timeSizeRange" type="range" min="10" max="100" step="0.5" value="28" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="secSizeRange">秒数</label>
+            <span id="secSizeVal" class="slider-val">10.0</span>
+          </div>
+          <input id="secSizeRange" type="range" min="4" max="22" step="0.5" value="10" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="batSizeRange">バッテリー表示</label>
+            <span id="batSizeVal" class="slider-val">5.0</span>
+          </div>
+          <input id="batSizeRange" type="range" min="2" max="12" step="0.2" value="5" />
+        </div>
+      </section>
+
+      <section class="section-group">
+        <p class="section-label">カラー</p>
+        <div class="color-grid">
+          <label class="color-item" for="bgColorPicker">
+            <span class="color-meta">
+              <span>背景色</span>
+              <span id="bgColorHex" class="color-hex">#2B2B2B</span>
+            </span>
+            <input id="bgColorPicker" type="color" value="#2b2b2b" />
+          </label>
+
+          <label class="color-item" for="textColorPicker">
+            <span class="color-meta">
+              <span>文字色</span>
+              <span id="textColorHex" class="color-hex">#FFFFFF</span>
+            </span>
+            <input id="textColorPicker" type="color" value="#ffffff" />
+          </label>
+        </div>
+      </section>
+
+      <section class="section-group">
+        <p class="section-label">フォント</p>
+        <select id="fontSelect" class="font-select" aria-label="フォント選択">
+          <optgroup label="端末標準（オフライン安全）">
+            <option value="sys-gothic">システムゴシック</option>
+            <option value="sys-rounded">丸ゴシック系</option>
+            <option value="sys-serif">明朝系</option>
+            <option value="sys-mono">等幅フォント</option>
+          </optgroup>
+          <optgroup label="Google Fonts（オンライン時読込）">
+            <option value="gf-noto-sans">Noto Sans JP（ゴシック）</option>
+            <option value="gf-mplus-rounded">M PLUS Rounded 1c（丸ゴシック）</option>
+            <option value="gf-zen-maru">Zen Maru Gothic（やわらか丸ゴ）</option>
+            <option value="gf-noto-serif">Noto Serif JP（明朝）</option>
+            <option value="gf-roboto-mono">Roboto Mono（等幅・数字向け）</option>
+            <option value="gf-oswald">Oswald（縦長・数字向け）</option>
+            <option value="gf-inter">Inter（すっきりサンセリフ）</option>
+          </optgroup>
+        </select>
+        <p class="font-note">
+          Google Fonts は選択時のみ読み込みます。オフライン時や読み込み失敗時は端末標準フォントに自動で切り替わります。
+        </p>
+      </section>
+
+      <section class="section-group">
+        <button id="resetBtn" class="reset-btn" type="button">初期状態にリセット</button>
+      </section>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const STORAGE_KEY = "android_desk_clock_settings_v1";
+      const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+      const CONTROLS_HIDE_MS = 4000;
+
+      const FONT_OPTIONS = {
+        "sys-gothic": {
+          family: 'system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", "Roboto", sans-serif',
+          href: null
+        },
+        "sys-rounded": {
+          family: '"Hiragino Maru Gothic ProN", "HG丸ｺﾞｼｯｸM-PRO", "Rounded Mplus 1c", "Meiryo UI", "Noto Sans CJK JP", "Roboto", ui-rounded, sans-serif',
+          href: null
+        },
+        "sys-serif": {
+          family: '"Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif CJK JP", "Georgia", "Times New Roman", serif',
+          href: null
+        },
+        "sys-mono": {
+          family: 'ui-monospace, "SFMono-Regular", "Menlo", "Consolas", "Roboto Mono", "Droid Sans Mono", "BIZ UDGothic", monospace',
+          href: null
+        },
+        "gf-noto-sans": {
+          family: '"Noto Sans JP", system-ui, -apple-system, "Hiragino Sans", "Yu Gothic", "Roboto", sans-serif',
+          href: "https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&display=swap"
+        },
+        "gf-mplus-rounded": {
+          family: '"M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Rounded Mplus 1c", "Roboto", sans-serif',
+          href: "https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700&display=swap"
+        },
+        "gf-zen-maru": {
+          family: '"Zen Maru Gothic", "Hiragino Maru Gothic ProN", "Rounded Mplus 1c", "Roboto", sans-serif',
+          href: "https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;500;700&display=swap"
+        },
+        "gf-noto-serif": {
+          family: '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", "Georgia", serif',
+          href: "https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;500;600;700&display=swap"
+        },
+        "gf-roboto-mono": {
+          family: '"Roboto Mono", ui-monospace, "SFMono-Regular", "Menlo", "Consolas", "BIZ UDGothic", monospace',
+          href: "https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;600;700&display=swap"
+        },
+        "gf-oswald": {
+          family: '"Oswald", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Roboto", sans-serif',
+          href: "https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&display=swap"
+        },
+        "gf-inter": {
+          family: '"Inter", system-ui, -apple-system, "Hiragino Sans", "Yu Gothic", "Roboto", sans-serif',
+          href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+        }
+      };
+
+      const VALID_CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+      const DEFAULTS = {
+        bgColor: "#2b2b2b",
+        textColor: "#ffffff",
+        showSeconds: true,
+        dateCorner: "top-left",
+        batCorner: "bottom-left",
+        dateSize: 5.2,
+        ampmSize: 8.5,
+        timeSize: 28,
+        secSize: 10,
+        batSize: 5.0,
+        fontId: "sys-gothic"
+      };
+
+      const els = {
+        stage: document.getElementById("clockStage"),
+        timeGroup: document.querySelector(".time-group"),
+        cornerTopLeft: document.getElementById("cornerTopLeft"),
+        cornerTopRight: document.getElementById("cornerTopRight"),
+        cornerBottomLeft: document.getElementById("cornerBottomLeft"),
+        cornerBottomRight: document.getElementById("cornerBottomRight"),
+        date: document.getElementById("dateDisplay"),
+        dateCornerSelect: document.getElementById("dateCornerSelect"),
+        batCornerSelect: document.getElementById("batCornerSelect"),
+        ampm: document.getElementById("ampmDisplay"),
+        mainTime: document.getElementById("mainTimeDisplay"),
+        seconds: document.getElementById("secondsDisplay"),
+        battery: document.getElementById("batteryDisplay"),
+        batteryFill: document.getElementById("batteryFill"),
+        batteryBolt: document.getElementById("batteryBolt"),
+        batteryPercent: document.getElementById("batteryPercent"),
+        controlBar: document.getElementById("controlBar"),
+        fullscreenBtn: document.getElementById("fullscreenBtn"),
+        wakeLockBtn: document.getElementById("wakeLockBtn"),
+        settingsBtn: document.getElementById("settingsBtn"),
+        settingsBackdrop: document.getElementById("settingsBackdrop"),
+        settingsPanel: document.getElementById("settingsPanel"),
+        closeSettingsBtn: document.getElementById("closeSettingsBtn"),
+        showSecondsToggle: document.getElementById("showSecondsToggle"),
+        dateSizeRange: document.getElementById("dateSizeRange"),
+        dateSizeVal: document.getElementById("dateSizeVal"),
+        ampmSizeRange: document.getElementById("ampmSizeRange"),
+        ampmSizeVal: document.getElementById("ampmSizeVal"),
+        timeSizeRange: document.getElementById("timeSizeRange"),
+        timeSizeVal: document.getElementById("timeSizeVal"),
+        secSizeRange: document.getElementById("secSizeRange"),
+        secSizeVal: document.getElementById("secSizeVal"),
+        batSizeRange: document.getElementById("batSizeRange"),
+        batSizeVal: document.getElementById("batSizeVal"),
+        bgColorPicker: document.getElementById("bgColorPicker"),
+        bgColorHex: document.getElementById("bgColorHex"),
+        textColorPicker: document.getElementById("textColorPicker"),
+        textColorHex: document.getElementById("textColorHex"),
+        fontSelect: document.getElementById("fontSelect"),
+        resetBtn: document.getElementById("resetBtn"),
+        toast: document.getElementById("toast")
+      };
+
+      let settings = loadSettings();
+      let controlsTimer = null;
+      let toastTimer = null;
+      let wakeLockSentinel = null;
+      let wakeLockDesired = false;
+      const loadedFontLinks = new Set();
+
+      function isValidHex(value) {
+        return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
+      }
+
+      function clampNum(value, min, max, fallback) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.min(max, Math.max(min, n));
+      }
+
+      function sanitizeSettings(raw) {
+        const src = raw && typeof raw === "object" ? raw : {};
+        return {
+          bgColor: isValidHex(src.bgColor) ? src.bgColor : DEFAULTS.bgColor,
+          textColor: isValidHex(src.textColor) ? src.textColor : DEFAULTS.textColor,
+          showSeconds: typeof src.showSeconds === "boolean" ? src.showSeconds : DEFAULTS.showSeconds,
+          dateCorner: VALID_CORNERS.indexOf(src.dateCorner) !== -1 ? src.dateCorner : DEFAULTS.dateCorner,
+          batCorner: VALID_CORNERS.indexOf(src.batCorner) !== -1 ? src.batCorner : DEFAULTS.batCorner,
+          dateSize: clampNum(src.dateSize, 2, 12, DEFAULTS.dateSize),
+          ampmSize: clampNum(src.ampmSize, 3, 20, DEFAULTS.ampmSize),
+          timeSize: clampNum(src.timeSize, 10, 100, DEFAULTS.timeSize),
+          secSize: clampNum(src.secSize, 4, 22, DEFAULTS.secSize),
+          batSize: clampNum(src.batSize, 2, 12, DEFAULTS.batSize),
+          fontId: Object.prototype.hasOwnProperty.call(FONT_OPTIONS, src.fontId) ? src.fontId : DEFAULTS.fontId
+        };
+      }
+
+      function loadSettings() {
+        try {
+          const saved = window.localStorage.getItem(STORAGE_KEY);
+          if (!saved) return { ...DEFAULTS };
+          return sanitizeSettings(JSON.parse(saved));
+        } catch (_err) {
+          return { ...DEFAULTS };
+        }
+      }
+
+      function saveSettings() {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+        } catch (_err) {
+          // ストレージ無効環境でもエラーを出さず続行
+        }
+      }
+
+      function loadGoogleFontIfNeeded(fontId) {
+        const opt = FONT_OPTIONS[fontId];
+        if (!opt || !opt.href || loadedFontLinks.has(fontId)) return;
+        loadedFontLinks.add(fontId);
+        try {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = opt.href;
+          link.crossOrigin = "anonymous";
+          link.onload = function () {
+            fitTimeGroup();
+          };
+          link.onerror = function () {
+            // オフライン時などはサイレントにフォールバックフォントを使用
+          };
+          document.head.appendChild(link);
+        } catch (_err) {
+          // 読み込み失敗時もエラーを出さない
+        }
+      }
+
+      function applySettings() {
+        const root = document.documentElement;
+        const fontOpt = FONT_OPTIONS[settings.fontId] || FONT_OPTIONS["sys-gothic"];
+
+        root.style.setProperty("--bg-color", settings.bgColor);
+        root.style.setProperty("--text-color", settings.textColor);
+        root.style.setProperty("--font-family", fontOpt.family);
+        root.style.setProperty("--date-size", settings.dateSize + "vmin");
+        root.style.setProperty("--ampm-size", settings.ampmSize + "vmin");
+        root.style.setProperty("--time-size", settings.timeSize + "vmin");
+        root.style.setProperty("--sec-size", settings.secSize + "vmin");
+        root.style.setProperty("--bat-size", settings.batSize + "vmin");
+
+        const themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+          themeMeta.setAttribute("content", settings.bgColor);
+        }
+
+        els.seconds.classList.toggle("is-hidden", !settings.showSeconds);
+
+        const cornerMap = {
+          "top-left": els.cornerTopLeft,
+          "top-right": els.cornerTopRight,
+          "bottom-left": els.cornerBottomLeft,
+          "bottom-right": els.cornerBottomRight
+        };
+        const dateContainer = cornerMap[settings.dateCorner] || els.cornerTopLeft;
+        const batContainer = cornerMap[settings.batCorner] || els.cornerBottomLeft;
+        if (els.date.parentNode !== dateContainer) {
+          dateContainer.appendChild(els.date);
+        }
+        if (els.battery.parentNode !== batContainer) {
+          batContainer.appendChild(els.battery);
+        }
+        // 同じ隅のときは日付 → バッテリーの順を保つ
+        if (dateContainer === batContainer && els.date.compareDocumentPosition(els.battery) & Node.DOCUMENT_POSITION_PRECEDING) {
+          dateContainer.appendChild(els.battery);
+        }
+        els.dateCornerSelect.value = settings.dateCorner;
+        els.batCornerSelect.value = settings.batCorner;
+
+        // UIコントロール同期
+        els.showSecondsToggle.checked = settings.showSeconds;
+
+        els.dateSizeRange.value = String(settings.dateSize);
+        els.dateSizeVal.textContent = settings.dateSize.toFixed(1);
+
+        els.ampmSizeRange.value = String(settings.ampmSize);
+        els.ampmSizeVal.textContent = settings.ampmSize.toFixed(1);
+
+        els.timeSizeRange.value = String(settings.timeSize);
+        els.timeSizeVal.textContent = settings.timeSize.toFixed(1);
+
+        els.secSizeRange.value = String(settings.secSize);
+        els.secSizeVal.textContent = settings.secSize.toFixed(1);
+
+        els.batSizeRange.value = String(settings.batSize);
+        els.batSizeVal.textContent = settings.batSize.toFixed(1);
+
+        els.bgColorPicker.value = settings.bgColor;
+        els.bgColorHex.textContent = settings.bgColor.toUpperCase();
+
+        els.textColorPicker.value = settings.textColor;
+        els.textColorHex.textContent = settings.textColor.toUpperCase();
+
+        els.fontSelect.value = settings.fontId;
+        loadGoogleFontIfNeeded(settings.fontId);
+        fitTimeGroup();
+      }
+
+      function fitTimeGroup() {
+        const stage = els.stage;
+        const group = els.timeGroup;
+        if (!stage || !group) return;
+
+        group.style.transform = "scale(1)";
+
+        const cs = window.getComputedStyle(stage);
+        const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+        const availW = Math.max(1, stage.clientWidth - padX);
+        const availH = Math.max(1, stage.clientHeight - padY);
+
+        const contentW = group.scrollWidth;
+        const contentH = group.scrollHeight;
+        if (!contentW || !contentH) return;
+
+        const scaleW = availW / contentW;
+        const scaleH = availH / contentH;
+        const scale = Math.min(1, scaleW, scaleH);
+        group.style.transform = scale < 0.999 ? "scale(" + scale.toFixed(4) + ")" : "scale(1)";
+      }
+
+      function updateClock() {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = now.getMonth() + 1;
+        const day = now.getDate();
+        const weekday = WEEKDAYS[now.getDay()];
+
+        const hours24 = now.getHours();
+        const ampm = hours24 < 12 ? "午前" : "午後";
+        let hours12 = hours24 % 12;
+        if (hours12 === 0) hours12 = 12;
+
+        const minutes = String(now.getMinutes()).padStart(2, "0");
+        const seconds = String(now.getSeconds()).padStart(2, "0");
+
+        els.date.textContent = year + "/" + month + "/" + day + "(" + weekday + ")";
+        els.ampm.textContent = ampm;
+        els.mainTime.textContent = hours12 + ":" + minutes;
+        els.seconds.textContent = seconds;
+        fitTimeGroup();
+      }
+
+      function startClockTicker() {
+        updateClock();
+        const delay = 1000 - (Date.now() % 1000);
+        window.setTimeout(function tick() {
+          updateClock();
+          const nextDelay = 1000 - (Date.now() % 1000);
+          window.setTimeout(tick, Math.max(50, nextDelay));
+        }, delay);
+      }
+
+      /* トースト通知 */
+      function showToast(message) {
+        els.toast.textContent = message;
+        els.toast.classList.add("is-visible");
+        if (toastTimer) window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(function () {
+          els.toast.classList.remove("is-visible");
+        }, 2200);
+      }
+
+      /* 右上コントロールバーの自動表示／非表示 */
+      function showControls() {
+        els.controlBar.classList.add("is-visible");
+        scheduleHideControls();
+      }
+
+      function hideControls() {
+        if (els.settingsPanel.classList.contains("is-open")) return;
+        els.controlBar.classList.remove("is-visible");
+      }
+
+      function scheduleHideControls() {
+        if (controlsTimer) window.clearTimeout(controlsTimer);
+        if (els.settingsPanel.classList.contains("is-open")) return;
+        controlsTimer = window.setTimeout(hideControls, CONTROLS_HIDE_MS);
+      }
+
+      /* 設定パネル開閉 */
+      function openSettings() {
+        els.settingsPanel.classList.add("is-open");
+        els.settingsBackdrop.classList.add("is-open");
+        els.settingsPanel.setAttribute("aria-hidden", "false");
+        els.settingsBtn.setAttribute("aria-expanded", "true");
+        if (controlsTimer) window.clearTimeout(controlsTimer);
+        els.controlBar.classList.add("is-visible");
+      }
+
+      function closeSettings() {
+        els.settingsPanel.classList.remove("is-open");
+        els.settingsBackdrop.classList.remove("is-open");
+        els.settingsPanel.setAttribute("aria-hidden", "true");
+        els.settingsBtn.setAttribute("aria-expanded", "false");
+        scheduleHideControls();
+      }
+
+      /* 全画面切り替え */
+      function isFullscreenActive() {
+        return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+
+      function updateFullscreenButton() {
+        const active = isFullscreenActive();
+        els.fullscreenBtn.classList.toggle("is-active", active);
+        const label = els.fullscreenBtn.querySelector(".btn-label");
+        if (label) label.textContent = active ? "全画面解除" : "全画面";
+      }
+
+      async function toggleFullscreen() {
+        try {
+          if (isFullscreenActive()) {
+            if (document.exitFullscreen) {
+              await document.exitFullscreen();
+            } else if (document.webkitExitFullscreen) {
+              document.webkitExitFullscreen();
+            }
+          } else {
+            const docEl = document.documentElement;
+            if (docEl.requestFullscreen) {
+              await docEl.requestFullscreen();
+            } else if (docEl.webkitRequestFullscreen) {
+              docEl.webkitRequestFullscreen();
+            } else {
+              showToast("この環境では全画面表示に対応していません");
+            }
+          }
+        } catch (_err) {
+          showToast("全画面表示を切り替えできませんでした");
+        } finally {
+          updateFullscreenButton();
+          scheduleHideControls();
+        }
+      }
+
+      /* 画面常時点灯（Screen Wake Lock API） */
+      function updateWakeLockButton() {
+        const active = Boolean(wakeLockSentinel && !wakeLockSentinel.released);
+        els.wakeLockBtn.classList.toggle("is-active", active);
+        els.wakeLockBtn.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+
+      async function acquireWakeLock(silent) {
+        if (!("wakeLock" in navigator) || !navigator.wakeLock) {
+          if (!silent) showToast("この環境では常時点灯に対応していません");
+          wakeLockDesired = false;
+          updateWakeLockButton();
+          return;
+        }
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request("screen");
+          wakeLockSentinel.addEventListener("release", function () {
+            wakeLockSentinel = null;
+            updateWakeLockButton();
+          });
+          updateWakeLockButton();
+          if (!silent) showToast("画面の常時点灯をオンにしました");
+        } catch (_err) {
+          wakeLockSentinel = null;
+          updateWakeLockButton();
+          if (!silent) showToast("常時点灯を有効にできませんでした");
+        }
+      }
+
+      async function releaseWakeLock(silent) {
+        wakeLockDesired = false;
+        if (wakeLockSentinel) {
+          try {
+            await wakeLockSentinel.release();
+          } catch (_err) {
+            // 無視
+          }
+          wakeLockSentinel = null;
+        }
+        updateWakeLockButton();
+        if (!silent) showToast("画面の常時点灯をオフにしました");
+      }
+
+      async function toggleWakeLock() {
+        if (wakeLockSentinel && !wakeLockSentinel.released) {
+          await releaseWakeLock(false);
+        } else {
+          wakeLockDesired = true;
+          await acquireWakeLock(false);
+        }
+        scheduleHideControls();
+      }
+
+      /* バッテリー残量表示（Battery Status API） */
+      function renderBattery(battery) {
+        const levelRatio = clampNum(battery.level, 0, 1, 0);
+        const percent = Math.round(levelRatio * 100);
+        const maxHeight = 26.6;
+        const fillHeight = Math.max(0, maxHeight * levelRatio);
+        const fillY = 8.2 + (maxHeight - fillHeight);
+
+        els.batteryFill.setAttribute("y", fillY.toFixed(2));
+        els.batteryFill.setAttribute("height", fillHeight.toFixed(2));
+        els.batteryBolt.style.display = battery.charging ? "inline" : "none";
+        els.batteryPercent.textContent = percent + "%";
+        els.battery.classList.remove("is-hidden");
+      }
+
+      function initBattery() {
+        if (typeof navigator.getBattery !== "function") {
+          els.battery.classList.add("is-hidden");
+          return;
+        }
+        navigator.getBattery().then(function (battery) {
+          renderBattery(battery);
+          battery.addEventListener("levelchange", function () {
+            renderBattery(battery);
+          });
+          battery.addEventListener("chargingchange", function () {
+            renderBattery(battery);
+          });
+        }).catch(function () {
+          els.battery.classList.add("is-hidden");
+        });
+      }
+
+      /* イベント登録 */
+      function bindEvents() {
+        els.stage.addEventListener("click", function (ev) {
+          if (els.settingsPanel.classList.contains("is-open")) return;
+          const topZoneHeight = Math.max(100, window.innerHeight * 0.28);
+          if (ev.clientY <= topZoneHeight) {
+            if (els.controlBar.classList.contains("is-visible")) {
+              scheduleHideControls();
+            } else {
+              showControls();
+            }
+          } else if (els.controlBar.classList.contains("is-visible")) {
+            hideControls();
+          }
+        });
+
+        els.controlBar.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+        });
+
+        els.controlBar.addEventListener("pointerdown", scheduleHideControls);
+
+        els.fullscreenBtn.addEventListener("click", toggleFullscreen);
+        els.wakeLockBtn.addEventListener("click", toggleWakeLock);
+        els.settingsBtn.addEventListener("click", function () {
+          if (els.settingsPanel.classList.contains("is-open")) {
+            closeSettings();
+          } else {
+            openSettings();
+          }
+        });
+
+        els.closeSettingsBtn.addEventListener("click", closeSettings);
+        els.settingsBackdrop.addEventListener("click", closeSettings);
+
+        els.showSecondsToggle.addEventListener("change", function () {
+          settings.showSeconds = els.showSecondsToggle.checked;
+          applySettings();
+          saveSettings();
+        });
+
+        els.dateCornerSelect.addEventListener("change", function () {
+          settings.dateCorner = els.dateCornerSelect.value;
+          applySettings();
+          saveSettings();
+        });
+
+        els.batCornerSelect.addEventListener("change", function () {
+          settings.batCorner = els.batCornerSelect.value;
+          applySettings();
+          saveSettings();
+        });
+
+        function bindRange(inputEl, key) {
+          inputEl.addEventListener("input", function () {
+            settings[key] = Number(inputEl.value);
+            applySettings();
+            saveSettings();
+          });
+        }
+
+        bindRange(els.dateSizeRange, "dateSize");
+        bindRange(els.ampmSizeRange, "ampmSize");
+        bindRange(els.timeSizeRange, "timeSize");
+        bindRange(els.secSizeRange, "secSize");
+        bindRange(els.batSizeRange, "batSize");
+
+        els.bgColorPicker.addEventListener("input", function () {
+          settings.bgColor = els.bgColorPicker.value;
+          applySettings();
+          saveSettings();
+        });
+
+        els.textColorPicker.addEventListener("input", function () {
+          settings.textColor = els.textColorPicker.value;
+          applySettings();
+          saveSettings();
+        });
+
+        els.fontSelect.addEventListener("change", function () {
+          settings.fontId = els.fontSelect.value;
+          applySettings();
+          saveSettings();
+        });
+
+        els.resetBtn.addEventListener("click", function () {
+          settings = { ...DEFAULTS };
+          applySettings();
+          saveSettings();
+          showToast("初期状態にリセットしました");
+        });
+
+        document.addEventListener("fullscreenchange", updateFullscreenButton);
+        document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
+
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "visible") {
+            updateClock();
+            if (wakeLockDesired && (!wakeLockSentinel || wakeLockSentinel.released)) {
+              acquireWakeLock(true);
+            }
+          }
+        });
+
+        document.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape" && els.settingsPanel.classList.contains("is-open")) {
+            closeSettings();
+          }
+        });
+
+        window.addEventListener("resize", fitTimeGroup);
+        window.addEventListener("orientationchange", function () {
+          window.setTimeout(fitTimeGroup, 120);
+        });
+
+        if (document.fonts && typeof document.fonts.ready === "object") {
+          document.fonts.ready.then(fitTimeGroup).catch(function () {});
+        }
+      }
+
+      /* 初期化 */
+      applySettings();
+      bindEvents();
+      startClockTicker();
+      initBattery();
+      updateFullscreenButton();
+      updateWakeLockButton();
+    })();
+  </script>
+</body>
+</html>
